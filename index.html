@@ -298,11 +298,11 @@
         "cfg": {
           "title": "Tambola Night",
           "date": "Date and time to be announced",
-          "price": 1,
-          "upi": "tansuiyumnam@oksbi",
+          "price": 20,
+          "upi": "yourname@upi",
           "payee": "Organiser",
-          "wa": "+918837377384",
-          "sets": 100,
+          "wa": "",
+          "sets": 10,
           "seed": 20261204
         },
         "sold": {}
@@ -676,8 +676,6 @@
             amt +
             "&cu=INR&tn=" +
             encodeURIComponent("Tambola " + list.join(","));
-          pay.target = "_blank";
-          pay.rel = "noopener";
           b.appendChild(pay);
           const cp = $("button", null, "Copy UPI ID");
           cp.style.marginLeft = "8px";
@@ -686,6 +684,13 @@
             toast("UPI ID copied");
           };
           b.appendChild(cp);
+          b.appendChild(
+            $(
+              "p",
+              "sub",
+              "The button works on a phone with GPay, PhonePe, Paytm etc. If nothing opens, copy the UPI ID and pay manually in your UPI app, then enter the reference number below.",
+            ),
+          );
           const ref = field(
             b,
             "Step 2 — UPI transaction / reference number",
