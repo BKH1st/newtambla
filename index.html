@@ -289,6 +289,19 @@
         grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
         gap: 8px;
       }
+      .t.pend {
+        opacity: 0.8;
+        border-style: dashed;
+      }
+      .pz {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        align-items: center;
+        padding: 8px 0;
+        border-top: 1px solid var(--line);
+        flex-wrap: wrap;
+      }
     </style>
   </head>
   <body>
@@ -299,11 +312,13 @@
           "title": "Tambola Night",
           "date": "Date and time to be announced",
           "price": 20,
-          "upi": "yourname@upi",
+          "upi": "tansuiyumnam@oksbi",
           "payee": "Organiser",
-          "wa": "",
+          "wa": "+918837377384",
           "sets": 10,
-          "seed": 20261204
+          "seed": 20261204,
+          "fb": "https://tmblaprjct-default-rtdb.firebaseio.com/",
+          "hold": 30
         },
         "sold": {}
       }
@@ -411,6 +426,144 @@
       };
       const ids = () => [...sel].sort((a, b) => a - b);
       const money = (n) => "₹" + n;
+      const FB = (S.cfg.fb || "").replace(/\/$/, ""),
+        HOST = /^#host/.test(location.hash),
+        HOLD = (S.cfg.hold || 30) * 60000;
+      const L = { sold: {}, rej: {}, pend: {} };
+      let hk = "";
+      try {
+        hk = localStorage.getItem("tam_hk") || "";
+      } catch (e) {}
+      function info(i) {
+        if (S.sold[i]) return { n: S.sold[i].n };
+        if (L.sold[i]) return { n: L.sold[i].n };
+        const c = L.pend[i];
+        if (!c) return null;
+        const a = Object.entries(c)
+          .filter(([o, v]) => !L.rej[o] && Date.now() - v.t < HOLD)
+          .sort((x, y) => x[1].t - y[1].t)[0];
+        return a ? { n: a[1].n, pending: 1, o: a[0] } : null;
+      }
+      async function refresh() {
+        if (!FB) return;
+        try {
+          const [a, b, c] = await Promise.all(
+            ["/shop/sold", "/shop/rej", "/pending"].map((p) =>
+              fetch(FB + p + ".json").then((r) => r.json()),
+            ),
+          );
+          L.sold = a || {};
+          L.rej = b || {};
+          L.pend = c || {};
+        } catch (e) {}
+      }
+      async function hostWrite() {
+        const r = await fetch(FB + "/shop.json", {
+          method: "PUT",
+          body: JSON.stringify({ k: hk, sold: L.sold, rej: L.rej }),
+        });
+        if (!r.ok) toast("Save failed: check host password");
+        return r.ok;
+      }
+      function orders() {
+        const m = {};
+        Object.entries(L.pend).forEach(([tid, c]) =>
+          Object.entries(c).forEach(([o, v]) => {
+            if (L.rej[o]) return;
+            (m[o] = m[o] || { o, n: v.n, t: v.t, ts: [] }).ts.push(Number(tid));
+          }),
+        );
+        return Object.values(m)
+          .map((x) => ({
+            ...x,
+            ts: x.ts
+              .filter((i) => !(S.sold[i] || L.sold[i]))
+              .sort((a, b) => a - b),
+          }))
+          .filter((x) => x.ts.length)
+          .sort((a, b) => a.t - b.t);
+      }
+      function hostPanel() {
+        const d = $("div", "org");
+        d.appendChild($("b", null, "Organiser: pending orders"));
+        const k = $("input");
+        k.type = "password";
+        k.placeholder = "Host password";
+        k.value = hk;
+        k.style.margin = "8px 0";
+        k.oninput = () => {
+          hk = k.value;
+          try {
+            localStorage.setItem("tam_hk", hk);
+          } catch (e) {}
+        };
+        d.appendChild(k);
+        d.appendChild(
+          $(
+            "p",
+            "sub",
+            "Match each Order ID with the WhatsApp message and your UPI app, then press Confirm. Reject frees the tickets.",
+          ),
+        );
+        const os = orders();
+        if (!os.length) d.appendChild($("p", "sub", "No pending orders."));
+        os.forEach((x) => {
+          const r = $("div", "pz");
+          r.appendChild(
+            $(
+              "span",
+              null,
+              x.n +
+                " · Order " +
+                x.o +
+                " · " +
+                x.ts.map((i) => "T" + i).join(", ") +
+                " · " +
+                money(x.ts.length * S.cfg.price) +
+                (Date.now() - x.t > HOLD ? " · hold expired" : ""),
+            ),
+          );
+          const bt = $("div", "row");
+          const c = $("button", "p", "Confirm");
+          c.onclick = async () => {
+            await refresh();
+            x.ts.forEach((i) => {
+              const z = info(i);
+              if (!z || z.pending) L.sold[i] = { n: x.n };
+            });
+            if (await hostWrite()) toast("Confirmed");
+            await refresh();
+            render();
+          };
+          const j = $("button", null, "Reject");
+          j.onclick = async () => {
+            L.rej[x.o] = 1;
+            await hostWrite();
+            await refresh();
+            render();
+          };
+          bt.append(c, j);
+          r.appendChild(bt);
+          d.appendChild(r);
+        });
+        const rl = $("input");
+        rl.placeholder = "Release sold tickets, e.g. 5, 6";
+        rl.style.marginTop = "10px";
+        d.appendChild(rl);
+        const rb = $("button", null, "Release");
+        rb.style.marginTop = "6px";
+        rb.onclick = async () => {
+          rl.value
+            .split(/[\s,]+/)
+            .map(Number)
+            .forEach((i) => delete L.sold[i]);
+          await hostWrite();
+          await refresh();
+          render();
+        };
+        d.appendChild(rb);
+        return d;
+      }
 
       async function save() {
         if (!ART) {
@@ -432,11 +585,12 @@
       }
 
       function ticket(i) {
-        const sold = S.sold[i],
+        const sold = info(i),
           box = $(
             "div",
             "t" +
               (sold ? " sold" : "") +
+              (sold && sold.pending ? " pend" : "") +
               (sel.has(i) ? " sel" : "") +
               (org ? " org" : ""),
           );
@@ -446,7 +600,7 @@
           "span",
           sold ? "bdg" : null,
           sold
-            ? "Sold · " + sold.n
+            ? (sold.pending ? "Pending · " : "Sold · ") + sold.n
             : sel.has(i)
               ? "✓ Selected"
               : "Tap to select",
@@ -476,7 +630,7 @@
         w.appendChild($("h1", null, "🎟️ " + S.cfg.title));
         w.appendChild($("p", "sub", S.cfg.date));
         const total = T.length,
-          soldN = Object.keys(S.sold).length;
+          soldN = T.filter((_, k) => info(k + 1)).length;
         const ch = $("div", "chips");
         [
           money(S.cfg.price) + " per ticket",
@@ -520,12 +674,13 @@
           w.appendChild(b);
         }
         if (org) w.appendChild(orgPanel());
+        if (HOST && FB) w.appendChild(hostPanel());
         const ql = q.trim().toLowerCase();
         const match = (i) =>
           !ql ||
           String(i) === ql ||
-          (S.sold[i] &&
-            (S.sold[i].n + " " + (S.sold[i].p || ""))
+          (info(i) &&
+            (info(i).n + " " + ((S.sold[i] || {}).p || ""))
               .toLowerCase()
               .includes(ql));
         for (let k = 0; k < S.cfg.sets; k++) {
@@ -548,7 +703,7 @@
             ),
           );
           const free = R6.map((j) => k * 6 + j + 1).filter(
-            (i) => org || !S.sold[i],
+            (i) => org || !info(i),
           );
           const all = free.length && free.every((i) => sel.has(i));
           const b = $(
@@ -638,8 +793,7 @@
 
       function buyModal() {
         modal((b, close) => {
-          const list = ids(),
-            amt = list.length * S.cfg.price;
+          const list = ids();
           b.appendChild($("h2", null, "Pay & buy"));
           b.appendChild(
             $(
@@ -648,106 +802,201 @@
               "Tickets: " +
                 list.map((i) => "T" + i).join(", ") +
                 " — total " +
-                money(amt),
+                money(list.length * S.cfg.price),
             ),
           );
           const nm = field(b, "Your name"),
             ph = field(b, "Phone number");
-          b.appendChild(
-            $(
-              "label",
-              null,
-              "Step 1 — pay " +
-                money(amt) +
-                " by UPI to " +
-                S.cfg.upi +
-                " (" +
-                S.cfg.payee +
-                ")",
-            ),
-          );
-          const pay = $("a", "p", "Open UPI app and pay " + money(amt));
-          pay.href =
-            "upi://pay?pa=" +
-            encodeURIComponent(S.cfg.upi) +
-            "&pn=" +
-            encodeURIComponent(S.cfg.payee) +
-            "&am=" +
-            amt +
-            "&cu=INR&tn=" +
-            encodeURIComponent("Tambola " + list.join(","));
-          b.appendChild(pay);
-          const cp = $("button", null, "Copy UPI ID");
-          cp.style.marginLeft = "8px";
-          cp.onclick = () => {
-            navigator.clipboard && navigator.clipboard.writeText(S.cfg.upi);
-            toast("UPI ID copied");
-          };
-          b.appendChild(cp);
-          b.appendChild(
-            $(
-              "p",
-              "sub",
-              "The button works on a phone with GPay, PhonePe, Paytm etc. If nothing opens, copy the UPI ID and pay manually in your UPI app, then enter the reference number below.",
-            ),
-          );
-          const ref = field(
-            b,
-            "Step 2 — UPI transaction / reference number",
-            "e.g. 4012…",
-          );
-          const go = $("button", "p", "Step 3 — Send order to organiser");
-          go.style.marginTop = "14px";
-          go.onclick = () => {
-            if (
-              !nm.value.trim() ||
-              ph.value.trim().length < 8 ||
-              !ref.value.trim()
-            ) {
-              toast("Please fill name, phone and payment reference");
-              return;
-            }
-            const txt =
-              "Tambola order\nTickets: " +
-              list.map((i) => "T" + i).join(", ") +
-              "\nAmount paid: " +
-              money(amt) +
-              "\nName: " +
-              nm.value.trim() +
-              "\nPhone: " +
-              ph.value.trim() +
-              "\nUPI ref: " +
-              ref.value.trim();
-            if (S.cfg.wa) {
-              window.open(
-                "https://wa.me/" +
-                  S.cfg.wa.replace(/\D/g, "") +
-                  "?text=" +
-                  encodeURIComponent(txt),
-                "_blank",
-                "noopener",
+          const body = $("div");
+          b.appendChild(body);
+          const stage2 = (held, lost, oid) => {
+            const amt = held.length * S.cfg.price;
+            if (lost.length)
+              body.appendChild(
+                $(
+                  "p",
+                  "sub",
+                  "Sorry, " +
+                    lost.map((i) => "T" + i).join(", ") +
+                    " just got taken by someone else. Your held tickets: " +
+                    held.map((i) => "T" + i).join(", ") +
+                    " (" +
+                    money(amt) +
+                    ").",
+                ),
               );
-            } else {
-              navigator.clipboard && navigator.clipboard.writeText(txt);
-              toast("Order details copied — send them to the organiser");
-            }
-            b.replaceChildren(
-              $("h2", null, "Order sent 🎉"),
+            if (oid)
+              body.appendChild(
+                $(
+                  "p",
+                  "sub",
+                  "Tickets held for " +
+                    (S.cfg.hold || 30) +
+                    " minutes. Order ID: " +
+                    oid,
+                ),
+              );
+            body.appendChild(
               $(
-                "p",
+                "label",
                 null,
-                "Keep your payment screenshot. Your tickets will show as Sold under your name once the organiser confirms the payment.",
+                "Step 1 — pay " +
+                  money(amt) +
+                  " by UPI to " +
+                  S.cfg.upi +
+                  " (" +
+                  S.cfg.payee +
+                  ")",
               ),
             );
-            const d = $("button", "p", "Done");
-            d.onclick = () => {
+            const pay = $("a", "p", "Open UPI app and pay " + money(amt));
+            pay.href =
+              "upi://pay?pa=" +
+              encodeURIComponent(S.cfg.upi) +
+              "&pn=" +
+              encodeURIComponent(S.cfg.payee) +
+              "&am=" +
+              amt +
+              "&cu=INR&tn=" +
+              encodeURIComponent("Tambola " + held.join(","));
+            body.appendChild(pay);
+            const cp = $("button", null, "Copy UPI ID");
+            cp.style.marginLeft = "8px";
+            cp.onclick = () => {
+              navigator.clipboard && navigator.clipboard.writeText(S.cfg.upi);
+              toast("UPI ID copied");
+            };
+            body.appendChild(cp);
+            body.appendChild(
+              $(
+                "p",
+                "sub",
+                "The button works on a phone with GPay, PhonePe, Paytm etc. If nothing opens, copy the UPI ID and pay manually in your UPI app, then enter the reference number below.",
+              ),
+            );
+            const ref = field(
+              body,
+              "Step 2 — UPI transaction / reference number",
+              "e.g. 4012…",
+            );
+            const go = $(
+              "button",
+              "p",
+              "Step 3 — Send payment proof to organiser",
+            );
+            go.style.marginTop = "14px";
+            go.onclick = () => {
+              if (
+                !nm.value.trim() ||
+                ph.value.trim().length < 8 ||
+                !ref.value.trim()
+              ) {
+                toast("Please fill name, phone and payment reference");
+                return;
+              }
+              const txt =
+                "Tambola order" +
+                (oid ? "\nOrder ID: " + oid : "") +
+                "\nTickets: " +
+                held.map((i) => "T" + i).join(", ") +
+                "\nAmount paid: " +
+                money(amt) +
+                "\nName: " +
+                nm.value.trim() +
+                "\nPhone: " +
+                ph.value.trim() +
+                "\nUPI ref: " +
+                ref.value.trim();
+              if (S.cfg.wa) {
+                window.open(
+                  "https://wa.me/" +
+                    S.cfg.wa.replace(/\D/g, "") +
+                    "?text=" +
+                    encodeURIComponent(txt),
+                  "_blank",
+                  "noopener",
+                );
+              } else {
+                navigator.clipboard && navigator.clipboard.writeText(txt);
+                toast("Order details copied — send them to the organiser");
+              }
+              b.replaceChildren(
+                $("h2", null, "Order sent 🎉"),
+                $(
+                  "p",
+                  null,
+                  "Keep your payment screenshot. Your tickets show as Sold under your name once the organiser confirms the payment.",
+                ),
+              );
+              const d = $("button", "p", "Done");
+              d.onclick = () => {
+                close();
+                sel.clear();
+                render();
+              };
+              b.appendChild(d);
+            };
+            body.appendChild(go);
+          };
+          if (!FB) {
+            stage2(list, [], "");
+            return;
+          }
+          const hold = $("button", "p", "Hold my tickets & continue");
+          hold.style.marginTop = "14px";
+          hold.onclick = async () => {
+            if (!nm.value.trim() || ph.value.trim().length < 8) {
+              toast("Please enter your name and phone");
+              return;
+            }
+            hold.disabled = true;
+            await refresh();
+            const taken = list.filter((i) => info(i));
+            if (taken.length) {
+              toast(taken.map((i) => "T" + i).join(", ") + " just got taken");
+              taken.forEach((i) => sel.delete(i));
+              close();
+              render();
+              return;
+            }
+            const oid = Math.random().toString(36).slice(2, 8).toUpperCase(),
+              fn = nm.value.trim().slice(0, 30);
+            try {
+              await Promise.all(
+                list.map((i) =>
+                  fetch(FB + "/pending/" + i + "/" + oid + ".json", {
+                    method: "PUT",
+                    body: JSON.stringify({ n: fn, t: { ".sv": "timestamp" } }),
+                  }).then((r) => {
+                    if (!r.ok) throw 0;
+                  }),
+                ),
+              );
+            } catch (e) {
+              toast("Could not hold tickets, please try again");
+              hold.disabled = false;
+              return;
+            }
+            await refresh();
+            const held = list.filter((i) => {
+                const x = info(i);
+                return x && x.o === oid;
+              }),
+              lost = list.filter((i) => !held.includes(i));
+            if (!held.length) {
+              toast("Those tickets were just taken");
               close();
               sel.clear();
               render();
-            };
-            b.appendChild(d);
+              return;
+            }
+            hold.remove();
+            nm.disabled = true;
+            ph.disabled = true;
+            render();
+            stage2(held, lost, oid);
           };
-          b.appendChild(go);
+          body.appendChild(hold);
         });
       }
 
@@ -828,6 +1077,20 @@
       }
 
       render();
+      let sig = "";
+      async function poll() {
+        await refresh();
+        const n = JSON.stringify(L),
+          a = document.activeElement;
+        if (n !== sig && !(a && a.tagName === "INPUT")) {
+          sig = n;
+          render();
+        }
+      }
+      if (FB) {
+        poll();
+        setInterval(poll, 4000);
+      }
       (async () => {
         try {
           USER = await claude.use("user");
