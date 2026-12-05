@@ -317,7 +317,7 @@
           "wa": "+918837377384",
           "sets": 100,
           "seed": 20261204,
-          "fb": "https://tmblaprjct-default-rtdb.firebaseio.com/",
+          "fb": "https://tmblaprjct-default-rtdb.firebaseio.com/pending",
           "hold": 30
         },
         "sold": {}
@@ -444,18 +444,41 @@
           .sort((x, y) => x[1].t - y[1].t)[0];
         return a ? { n: a[1].n, pending: 1, o: a[0] } : null;
       }
+      const norm = (o) =>
+        Array.isArray(o)
+          ? Object.fromEntries(
+              o.map((v, i) => [i, v]).filter(([, v]) => v != null),
+            )
+          : o || {};
+      let ferr = "";
       async function refresh() {
         if (!FB) return;
         try {
-          const [a, b, c] = await Promise.all(
+          const rs = await Promise.all(
             ["/shop/sold", "/shop/rej", "/pending"].map((p) =>
-              fetch(FB + p + ".json").then((r) => r.json()),
+              fetch(FB + p + ".json"),
             ),
           );
-          L.sold = a || {};
-          L.rej = b || {};
-          L.pend = c || {};
-        } catch (e) {}
+          const bad = rs.find((r) => !r.ok);
+          if (bad) {
+            ferr =
+              "Firebase replied " +
+              bad.status +
+              (bad.status == 401 || bad.status == 403
+                ? " (rules not published or permission denied)"
+                : bad.status == 404
+                  ? " (database URL is wrong)"
+                  : "");
+            return;
+          }
+          const [x, y, z] = await Promise.all(rs.map((r) => r.json()));
+          L.sold = norm(x);
+          L.rej = norm(y);
+          L.pend = norm(z);
+          ferr = "";
+        } catch (e) {
+          ferr = "cannot reach Firebase (check the database URL and internet)";
+        }
       }
       async function hostWrite() {
         const r = await fetch(FB + "/shop.json", {
@@ -546,6 +569,32 @@
           r.appendChild(bt);
           d.appendChild(r);
         });
+        const gv = $("input");
+        gv.placeholder = "Give tickets directly, e.g. 5, 6";
+        gv.style.marginTop = "10px";
+        const gn = $("input");
+        gn.placeholder = "Buyer name";
+        gn.style.marginTop = "6px";
+        const gb = $("button", "p", "Mark as sold");
+        gb.style.marginTop = "6px";
+        gb.onclick = async () => {
+          const n = gv.value
+            .split(/[\s,]+/)
+            .map(Number)
+            .filter((i) => i >= 1 && i <= T.length);
+          if (!n.length || !gn.value.trim()) {
+            toast("Enter ticket numbers and buyer name");
+            return;
+          }
+          await refresh();
+          n.forEach((i) => {
+            L.sold[i] = { n: gn.value.trim().slice(0, 30) };
+          });
+          if (await hostWrite()) toast("Marked sold");
+          await refresh();
+          render();
+        };
+        d.append(gv, gn, gb);
         const rl = $("input");
         rl.placeholder = "Release sold tickets, e.g. 5, 6";
         rl.style.marginTop = "10px";
@@ -674,6 +723,17 @@
           w.appendChild(b);
         }
         if (org) w.appendChild(orgPanel());
+        if (FB && ferr) {
+          const e = $(
+            "div",
+            "org",
+            "⚠️ Live mode problem: " +
+              ferr +
+              ". Tickets shown may be out of date.",
+          );
+          e.style.borderColor = "#dc2626";
+          w.appendChild(e);
+        }
         if (HOST && FB) w.appendChild(hostPanel());
         const ql = q.trim().toLowerCase();
         const match = (i) =>
@@ -1080,7 +1140,7 @@
       let sig = "";
       async function poll() {
         await refresh();
-        const n = JSON.stringify(L),
+        const n = JSON.stringify([L, ferr]),
           a = document.activeElement;
         if (n !== sig && !(a && a.tagName === "INPUT")) {
           sig = n;
